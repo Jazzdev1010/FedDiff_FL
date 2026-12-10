@@ -1,0 +1,23 @@
+# FedDiff dependencies. Python 3.10.
+#
+# Install torch FIRST, from the CUDA index, then this file:
+#
+#   pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
+#   pip install -r requirements.txt
+#
+# torch is not listed below on purpose. Its wheels come from the index above, not from
+# PyPI, and putting it in this file makes `pip install -r` fetch a CPU-only build. The
+# versions in that command are the ones the reported runs used.
+#
+# These are the versions of the environment that produced the reported runs. Transitive
+# dependencies are deliberately left unpinned so pip can resolve them against the local
+# driver and platform; `flwr[simulation]` is what pulls in Ray, which runs the clients.
+
+flwr[simulation]==1.30.0
+numpy==1.26.3
+matplotlib==3.10.0
+PyYAML==6.0.3
+wandb==0.29.0
+
+# tests only
+pytest==9.1.1
