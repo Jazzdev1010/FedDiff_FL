@@ -1,0 +1,59 @@
+# FedDiff environment.
+#
+# Build on the SERVER:   conda env create -f environment.yml && conda activate feddiff
+# Verify immediately:    python -c "import torch; print(torch.cuda.is_available(), torch.cuda.device_count())"
+#                        expected:  True 2
+#
+# --- why pip for torch, not conda ---------------------------------------------------
+# PyTorch stopped publishing conda packages; the `pytorch` conda channel is stale.
+# pip wheels from download.pytorch.org are the supported path.
+#
+# --- CUDA version -------------------------------------------------------------------
+# Verified on dilab 2026-08-31: driver 560.35.03, CUDA 12.6, 2x RTX 3090 (24 GB each).
+# A 12.6 driver runs any cu12x runtime, so the cu124 wheels below are correct.
+# If cu124 wheels are unavailable, cu121 also works with this driver.
+#
+# --- Python version -----------------------------------------------------------------
+# 3.10: Ray (which powers Flower's simulation engine) has the most reliable wheel
+# coverage there.
+
+name: feddiff
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.10
+  - pip
+
+  # --- scientific stack (conda handles these well) ---
+  - numpy
+  - scipy
+  - pandas
+  - scikit-learn
+  - matplotlib
+  - pyyaml
+  - tqdm
+
+  # --- dev ---
+  - pytest
+  - ruff
+
+  - pip:
+      # NOTE: torch and torchvision are deliberately NOT here.
+      # conda hides pip's output behind a spinner, so a failed 2.5 GB torch download looks
+      # identical to a successful one and only surfaces later as "torch did not install".
+      # scripts/setup_server.sh installs them separately, with visible output and the
+      # correct CUDA index. See D-027.
+
+      # D-023: full Flower simulation. The [simulation] extra pulls in Ray, which is
+      # what actually runs client training in parallel across the two RTX 3090s.
+      - flwr[simulation]>=1.7
+
+      # D-026 (supersedes D-024): CSV is the source of truth, wandb is a view.
+      # Log in once on the server with `wandb login` - never commit an API key.
+      # If the server has no outbound internet, set logging.wandb_mode: offline and
+      # `wandb sync` the run later from a machine that has it.
+      - wandb
+
+      # Phase 5 visualisation (umap-learn) is deferred until it is actually needed.

@@ -1,0 +1,92 @@
+# SMOKE TEST — plumbing only.
+#
+# experiment.kind: smoke tells Config.validate() to skip the "have all decisions been
+# made?" check, and stamps the run manifest as NON-SCIENTIFIC.
+#
+# The values below are placeholders chosen to run fast on a laptop CPU. They are NOT
+# research settings and must never appear in a result. Real configs use
+# experiment.kind: research, which refuses to run until DECISIONS.md O-001..O-009
+# are resolved.
+
+seed: 0
+device: cpu
+
+experiment:
+  name: smoke
+  kind: smoke
+  notes: >
+    2-round MNIST plumbing test. Must stay passing forever — it is the check that
+    config loading, seeding, run directories and manifests still work.
+
+data:
+  dataset: mnist
+  root: data
+  num_workers: 0
+
+partition:
+  scheme: dirichlet
+  alpha: 0.5
+
+populations:
+  # NOTE: p2_noisy MUST be 0 on MNIST - there are no human-annotated noisy labels for it,
+  # so a P2 population cannot exist. build_federation() raises if you set it.
+  # The P1/P3 path is what this smoke test exercises.
+  p1_benign: 0.75
+  p2_noisy: 0.0
+  p3_attacker: 0.25
+
+attack:
+  enabled: true
+  source_class: 5
+  target_class: 3
+  flip_rate: 1.0
+
+model:
+  arch: simple_cnn
+  num_classes: 10
+
+train:
+  optimizer: sgd
+  lr: 0.01
+  momentum: 0.9
+  weight_decay: 0.0001
+  batch_size: 32
+  local_epochs: 1
+
+federation:
+  num_clients: 4
+  clients_per_round: 4
+  num_rounds: 2
+
+root_set:
+  enabled: true
+  size: 100
+  class_balanced: true
+
+signals:
+  probe: true
+  probe_every: 1
+  separation_report: true
+
+aggregation:
+  method: fedavg
+  warmup_rounds: 0
+  p2_weight: 0.5
+
+dump:
+  output_layer: true
+  scalar_summaries: true
+  full_update: false
+
+simulation:                        # CPU smoke test - no GPU
+  num_cpus_per_client: 1.0
+  num_gpus_per_client: 0.0
+
+logging:                           # D-026 · CSV is truth, wandb is a view
+  backend: csv                    # smoke runs stay off wandb - non-scientific numbers
+  results_dir: results
+  wandb_entity: suchismitamaharana2000-soongsil-university
+  wandb_project: feddiff
+  wandb_mode: online               # -> offline if the server has no outbound internet
+  wandb_table_every: 10            # per-client probe table every N rounds; 0 disables
+  log_every: 1

@@ -1,0 +1,107 @@
+# Defense baseline: median on CIFAR-10, mixed P1/P2/P3 population.
+#
+# This is the run that produces the first three figures listed in plan.md §6:
+#   1. FedAvg with all three populations, every client update dumped
+#   2. Per-class probe vectors for P1 / P2 / P3
+#   3. FoolsGold's assigned weights across the three populations
+#
+# Decisions baked in here (see DECISIONS.md):
+#   D-012  CIFAR-10 + CIFAR-10N
+#   D-013  100 clients, full participation, 100 rounds
+#   D-014  Dirichlet alpha = 0.5
+#   D-015  40% P1 / 40% P2 / 20% P3
+#   D-016  P2 uses CIFAR-10N random1 (~17.23%)
+#   D-017  attack dog(5) -> cat(3), flip_rate 1.0
+#   D-018  root set 100 samples, class-balanced
+#   D-019  ResNet-18
+#   D-020  SGD lr 0.01, momentum 0.9, batch 32, 3 local epochs (LFighter)
+#   D-021  GroupNorm instead of BatchNorm
+#   D-007  simple attacker: one fixed source->target pair, no coordination
+#   P-002  output-layer dumps only
+#
+# Fields still `null` are OPEN decisions. main.py will refuse to run and name them.
+
+seed: 0
+device: cuda
+
+experiment:
+  name: cifar10n_median
+  kind: research
+  notes: >
+    Coordinate-wise median (Yin et al., ICML 2018, arXiv:1803.01498).
+    Trimmed Mean at maximum trim. Ignores sample counts - the published rule.
+
+data:
+  dataset: cifar10                 # D-012
+  root: data
+  cifar_n_dir: data/cifar_n
+  cifar_n_variant: random1         # D-016 · ~17.23% human noise, one annotator
+  num_workers: 4
+
+partition:
+  scheme: dirichlet                # D-004
+  alpha: 0.5                       # D-014
+  min_samples_per_client: 10
+
+populations:                       # D-015
+  p1_benign: 0.4
+  p2_noisy: 0.4
+  p3_attacker: 0.2
+
+attack:                            # D-007
+  enabled: true
+  source_class: 5                  # D-017 · dog
+  target_class: 3                  # D-017 · cat
+  flip_rate: 1.0                   # D-017 · all of the attacker's dog samples
+
+model:
+  arch: resnet18                   # D-019 · matches LFighter and FedCorr on CIFAR-10
+  num_classes: 10                  # CIFAR-10
+  norm_layer: groupnorm            # D-021 · BatchNorm is unreliable at alpha=0.5
+  norm_groups: 32
+
+train:                             # D-020 · LFighter's exact CIFAR-10 setting
+  optimizer: sgd
+  lr: 0.01
+  momentum: 0.9
+  weight_decay: 0.0                # LFighter does not report one; 0.0 is the honest reading
+  batch_size: 32
+  local_epochs: 3
+
+federation:                        # D-013
+  num_clients: 100
+  clients_per_round: 100           # full participation - needed for temporal stationarity
+  num_rounds: 100
+
+root_set:                          # D-006
+  enabled: true
+  size: 100                        # D-018 · 10 per class
+  class_balanced: true
+
+signals:                           # Tier 2 profiling signals
+  probe: true                      # per-class probe accuracy on the clean root set
+  probe_every: 1
+  separation_report: true           # diagnostic only - reads ground truth, never decides
+
+aggregation:
+  method: median
+  warmup_rounds: 5                 # D-025 · analogous to FedCorr's warm-up stage
+  p2_weight: null                  # unused when method != feddiff
+
+dump:                              # P-002
+  output_layer: true
+  scalar_summaries: true
+  full_update: false
+
+simulation:                        # D-023 · Ray resources per client actor
+  num_cpus_per_client: 1.0
+  num_gpus_per_client: 0.2      # 0.2 -> 5 clients per GPU, 10 concurrent on 2x 3090
+
+logging:                           # D-026 · CSV is truth, wandb is a view
+  backend: both                   # csv | wandb | both
+  results_dir: results
+  wandb_entity: suchismitamaharana2000-soongsil-university
+  wandb_project: feddiff
+  wandb_mode: online               # -> offline if the server has no outbound internet
+  wandb_table_every: 10            # per-client probe table every N rounds; 0 disables
+  log_every: 1

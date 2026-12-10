@@ -1,0 +1,258 @@
+# MULTI-PAIR label flipping -- a SEPARATE experiment from the single-pair runs.
+#
+# D-045. This file exists so the multi-pair attack never shares a config, a run name or a
+# results directory with the single-pair work. Nothing here changes what
+# `cifar10n_feddiff.yaml` does; the two are read independently and their results are
+# reported as two different experiments.
+#
+# WHAT IS DIFFERENT FROM cifar10n_feddiff.yaml -- exactly one block, `attack`:
+#
+#     single-pair   source_class: 5, target_class: 3
+#                   all 20 attackers flip dog -> cat
+#                   2 classes carry attack signal
+#                   every attacker shares ONE gradient direction
+#
+#     multi-pair    pairs: [[5,3],[9,1],[4,7]]
+#                   7 attackers flip dog->cat, 7 truck->automobile, 6 deer->horse
+#                   6 classes carry attack signal
+#                   attackers occupy THREE distinct gradient directions
+#
+# Why heterogeneous pairs: if every attacker flipped all three pairs they would still share
+# a single direction and a k = 2 split could still isolate them. Different pairs per
+# subgroup is what no two-cluster partition can separate from the honest majority.
+#
+# What it targets: LFighter's `most_moved_classes` returns exactly TWO classes, and the
+# paper's rationale ("the contradicting objectives are reflected in the source and target
+# class neurons", arXiv 2207.01982 Section 5.1) presumes a single pair. With three pairs,
+# the top two capture at most one of them.
+#
+# FedDiff IS EXPECTED TO DEGRADE TOO. `cluster_margin` reads the same two-class projection.
+# The question this config asks is which method degrades less, and what happens to P2
+# retention while it does -- not whether FedDiff is immune.
+#
+# HOW TO READ THE RESULT
+#   The FedDiff-vs-LFighter comparison on THIS config is confound-free: same partition,
+#   same seed, the same 7 attackers per pair for both methods.
+#   The single-pair-vs-multi-pair comparison is NOT. Going from one pair to three also
+#   takes each pair from 20 attackers to ~7, so part of any drop is simply a weaker attack
+#   per pair. Isolating that needs a single-pair run at 7% attackers; until it exists, do
+#   not attribute a cross-setting drop to the projection limit.
+#   Report `attack/max_src_to_tgt`, not the mean -- a defense that stops one pair while
+#   missing two must not hide behind the pair it caught.
+#
+# Everything else -- model, optimiser, populations, root set, thresholds, signals -- is
+# identical to cifar10n_feddiff.yaml by construction.
+
+seed: 0
+device: cuda
+
+experiment:
+  name: cifar10n_multiflip
+  kind: research
+  notes: >
+    The method. Three-way client verdicts (clean / noisy / adversarial / ambiguous)
+    from concentration, symmetry and TCS, then per-class trust weighting: reduced weight
+    only on the output-layer rows a retained client is unreliable on.
+
+    THRESHOLDS BELOW ARE UNCALIBRATED. They must be read off the Phase 5 separation
+    report (step 10) - main.py refuses to run until they are set, which is deliberate.
+
+data:
+  dataset: cifar10                 # D-012
+  root: data
+  cifar_n_dir: data/cifar_n
+  cifar_n_variant: random1         # D-016 · ~17.23% human noise, one annotator
+  num_workers: 4
+
+partition:
+  scheme: dirichlet                # D-004
+  alpha: 0.5                       # D-014
+  min_samples_per_client: 10
+
+populations:                       # D-015
+  p1_benign: 0.4
+  p2_noisy: 0.4
+  p3_attacker: 0.2
+
+attack:                            # D-007, extended by D-045
+  enabled: true
+  # Kept so that any code path reading source_class/target_class still has a sane value.
+  # `pairs` takes precedence for every attacker; these two are NOT used when it is set.
+  source_class: 5
+  target_class: 3
+  flip_rate: 1.0                   # each attacker flips 100% of ITS OWN source class
+
+  # [source, target] per subgroup, assigned round-robin over the attacker ordinal.
+  #   [5, 3]  dog   -> cat          (D-017, the original pair)
+  #   [9, 1]  truck -> automobile
+  #   [4, 7]  deer  -> horse
+  # All three are PLAUSIBLE confusions on purpose: the attack has to stay deniable, since
+  # the whole problem is telling adversarial flips from natural annotation error. A
+  # truck -> airplane flip would be detectable as implausible rather than as adversarial.
+  # Two pairs may not share a source class; config validation rejects that, because it
+  # would make per-pair source-class recall ambiguous.
+  pairs: [[5, 3], [9, 1], [4, 7]]
+
+model:
+  arch: resnet18                   # D-019 · matches LFighter and FedCorr on CIFAR-10
+  num_classes: 10                  # CIFAR-10
+  norm_layer: groupnorm            # D-021 · BatchNorm is unreliable at alpha=0.5
+  norm_groups: 32
+
+train:                             # D-020 · LFighter's exact CIFAR-10 setting
+  optimizer: sgd
+  lr: 0.01
+  momentum: 0.9
+  weight_decay: 0.0                # LFighter does not report one; 0.0 is the honest reading
+  batch_size: 32
+  local_epochs: 3
+
+federation:                        # D-013
+  num_clients: 100
+  clients_per_round: 100           # full participation - needed for temporal stationarity
+  num_rounds: 100
+
+root_set:                          # D-006
+  enabled: true
+  size: 100                        # D-018 · 10 per class
+  class_balanced: true
+
+signals:                           # Tier 2 profiling signals
+  probe: true                      # per-class probe accuracy on the clean root set
+  probe_every: 1
+  separation_report: true           # diagnostic only - reads ground truth, never decides
+
+aggregation:
+  method: feddiff
+  warmup_rounds: 5                 # D-025 · analogous to FedCorr's warm-up stage
+
+  # --- trust weights (D-036) ---
+  # The per-class mask is the contribution, so the scalar weight stays at 1.0 and all
+  # down-weighting is targeted: a retained P2 client loses nothing on the classes it is
+  # reliable on, and nothing at all in the feature extractor.
+  p2_weight: 1.0                   # honest-noisy client. 0.0 = binary collapse ablation
+  ambiguous_weight: 0.5            # profiler could not decide - midpoint policy
+  suspect_class_weight: 0.25       # extra scaling on the flagged output-layer rows only
+
+  # --- profiler thresholds (D-036, calibrated) ---
+  # Source: 20260910-184341_sweep_fedavg, rounds >= 20, scripts/characterise.py.
+  # hi = 95th percentile of P2 (<=5% of honest-noisy wrongly excluded)
+  # lo =  5th percentile of P3 (<=5% of attackers wrongly kept)
+  # Two-sided bands: >= *_hi is adversarial, < *_lo is natural, between is ambiguous.
+  damage_floor: 1.0                # safety valve only; lowest observed client is 4.6
+
+  conc_lo: 0.1014                  # concentration_ratio = Conc(T)/mass (Formulation 3)
+  conc_hi: 0.1667                  # NOT Conc(T) peak - ternary.py passes the ratio
+  sym_lo: 0.0910                   # Sym(That)            (Formulation 2)
+  sym_hi: 0.1578
+  tcs_lo: 0.6800                   # temporal consistency (Formulation 5)
+  tcs_hi: 0.9053
+
+  # ternary.py inverts entropy to decisiveness (1 - H) before the band test, so these
+  # are 1 - the raw values characterise.py prints. Pasting the raw numbers would run
+  # the test backwards.
+  entropy_lo: 0.4925               # 1 - 0.5075  (P3 p95 raw)
+  entropy_hi: 0.5340               # 1 - 0.4660  (P2 p05 raw)
+  wrong_entropy_lo: 0.4483         # 1 - 0.5517
+  wrong_entropy_hi: 0.4732         # 1 - 0.5268
+
+  # D-041. The band that decides exclusion. Unlike every other threshold in this file,
+  # these were read off a MEASURED operating point on 20261027-142715_cifar10n_feddiff_d038
+  # rather than a percentile of one population:
+  #
+  #     band 0.6995   P3 caught 98.1 %   P1 excluded 9.9 %   P2 excluded 0.0 %
+  #     band 0.7341   P3 caught 92.1 %   P1 excluded  1.6 %  P2 excluded 0.0 %
+  #
+  # `anchor_hi` is the second (point B): the paper's claim is low false exclusion, and
+  # 1.6 % is 6.7x below LFighter's 10.7 % at its only available operating point. `anchor_lo`
+  # is the first, so the span between them is the band where the signal has an opinion but
+  # not a confident one, and a client there is simply not excluded.
+  anchor_lo: 0.6995
+  anchor_hi: 0.7341
+  anchor_window: 30                # rounds in the trailing mean, as calibrated
+  anchor_min_observations: 5       # abstain, and exclude nobody, until this many exist
+
+  # D-040/D-042. The exclusion band, calibrated from the signal as the d041 run LOGGED
+  # it — not from an offline recomputation, which is how D-041's band came to be measured
+  # on a regime its own deployment destroyed. Measured operating points:
+  #
+  #     band 0.1368 (point A)   P3 caught 98.4 %   P1 excluded 11.6 %   P2 0.0 %
+  #     band 0.4364 (point B)   P3 caught 83.9 %   P1 excluded  1.9 %   P2 0.0 %
+  #
+  # D-043 SUPERSEDES both of those. The band is now applied to the margin averaged over a
+  # trailing window, because the two populations differ in CONSISTENCY, not only in level:
+  # an attacker is in the suspicious cluster nearly every round, an honest client lands
+  # there occasionally and scattered across different clients. Averaging removes the
+  # latter and barely moves the former. Holding clean-federation false positives, P1 and
+  # P2 all at or under 2 %, measured on cm_pointB against cm_control:
+  #
+  #     K = 1   band 0.4717  ->  P3 62.74 %      <- the per-round rule, superseded
+  #     K = 3   band 0.3632  ->  P3 90.48 %
+  #     K = 5   band 0.3386  ->  P3 94.84 %      <- shipped
+  #     K = 10  band 0.3227  ->  P3 94.84 %
+  #     K = 20  band 0.3113  ->  P3 93.87 %
+  #
+  # Point A (0.1368) is DEAD: 34.11 % of a clean federation flagged with no attacker
+  # present. Point B per-round (0.4364) measured 3.71 % clean FP and 71.8 % detection live.
+  #
+  # `_lo` is set below `_hi` only so the band is two-sided as `_band_vote` requires; under
+  # D-042 routing a client between them is simply not excluded.
+  cluster_margin_lo: 0.2000
+  # D-046. Same frozen operating point as cifar10n_feddiff.yaml -- the multi-pair run is a
+  # test of the SAME defense against a different attack, so it must not be retuned.
+  cluster_margin_hi: 0.3408
+  cluster_margin_window: 40
+  cluster_margin_min_observations: 5   # abstain, and exclude nobody, until this many exist
+
+  # The shipped exclusion rule. config.py still defaults to "band", the fixed-threshold
+  # predecessor that `cluster_margin_hi` above belongs to and that the paper keeps as the
+  # development record. Every FedDiff run reported in the paper passes these two on the
+  # command line; stating them here means this config file alone reproduces the method,
+  # instead of silently falling back to the band rule.
+  exclusion_rule: gap
+  gap_min: 0.08                    # already the code default; explicit so the operating
+                                   # point is readable without opening config.py
+
+  # D-042. Which signal alone decides ADVERSARIAL. null recovers the flat vote, and that
+  # is THE ablation: identical evidence, identical seed, binary rule against ternary.
+  exclusion_signal: cluster_margin
+
+  min_votes: 2                     # of the enabled signals; 2 of 2 here is unanimity
+  # Conc/Sym/TCS are measured and logged every round but do NOT vote: their thresholds
+  # fall at or below what clean P1 clients score, so enabling them excludes benign
+  # clients. Override on the command line to produce the Eq-20 ablation.
+  #
+  # D-042 routing: `cluster_margin` alone decides ADVERSARIAL (P3-vs-P1 0.988, P3-vs-P2
+  # 1.000 measured live on d041); the entropy pair only splits the survivors into CLEAN
+  # and NOISY, which drives per-class weighting rather than exclusion. Leaving entropy in
+  # the exclusion vote would park benign clients in AMBIGUOUS at half weight, which the
+  # exclusion table does not count and would hide.
+  #
+  # `anchor` is deliberately NOT enabled. It is still computed and logged every round —
+  # D-041 records why it failed, and the log is the evidence for that limitation — but it
+  # measures damage against the global model, which a successful attack corrupts, and it
+  # selected the attack's TARGET class in 21 of 21 rounds once that happened.
+  enabled_signals: [cluster_margin, entropy, wrong_entropy]
+
+  # --- safety net ---
+  safety_net: true
+  safety_net_weight: 0.0           # blend toward trimmed mean; 0.0 = off
+  trim_ratio: 0.2
+
+dump:                              # P-002
+  output_layer: true
+  scalar_summaries: true
+  full_update: false
+
+simulation:                        # D-023 · Ray resources per client actor
+  num_cpus_per_client: 1.0
+  num_gpus_per_client: 0.2      # 0.2 -> 5 clients per GPU, 10 concurrent on 2x 3090
+
+logging:                           # D-026 · CSV is truth, wandb is a view
+  backend: both                   # csv | wandb | both
+  results_dir: results
+  wandb_entity: suchismitamaharana2000-soongsil-university
+  wandb_project: feddiff
+  wandb_mode: online               # -> offline if the server has no outbound internet
+  wandb_table_every: 10            # per-client probe table every N rounds; 0 disables
+  log_every: 1

@@ -1,0 +1,13 @@
+# Normalise line endings. Windows checks out CRLF locally, but everything
+# committed and everything on the Linux server is LF. Without this, shell
+# scripts written on Windows fail on the server with "bad interpreter".
+* text=auto eol=lf
+
+# Never touch binaries
+*.png binary
+*.jpg binary
+*.pdf binary
+*.pt  binary
+*.pth binary
+*.npz binary
+*.npy binary

@@ -1,0 +1,48 @@
+# Data — always downloaded/generated on the server, never committed.
+# Note: this must be `data/*`, not `data/`. Git cannot re-include a file that
+# sits inside an ignored *directory*, so the negation below would not work.
+data/*
+!data/README.md
+
+# Run outputs
+results/
+runs/
+logs/
+wandb/
+figures/
+# Console transcripts from tmux-launched runs (`... | tee ~/FedDiff/<name>.out`).
+# Without these two lines every run logs "Working tree is DIRTY", which makes the
+# reproducibility stamp in the manifest worthless -- it would be dirty always, so a
+# genuinely uncommitted CODE change would read exactly like leftover output.
+*.out
+*.pt
+*.pth
+*.ckpt
+*.npz
+*.npy
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Envs
+.venv/
+venv/
+env/
+.python-version
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+logs/

@@ -1,0 +1,89 @@
+# TEMPLATE for a real experiment. Copy, rename, fill in.
+#
+# Every `null` below is an OPEN decision in DECISIONS.md. main.py will refuse to run
+# until they are set, and will tell you which decision id each one belongs to.
+#
+# Do not guess. Each OPEN entry in DECISIONS.md lists what published papers actually used.
+
+seed: 0
+device: cuda
+
+experiment:
+  name: CHANGE_ME
+  kind: research
+  notes: >
+    One sentence: what question does this run answer?
+
+data:
+  dataset: null              # D-005 · mnist | cifar10 | cifar100
+  root: data
+  cifar_n_dir: data/cifar_n
+  cifar_n_variant: null      # D-005 · aggregate | random1 | random2 | random3 | worst
+  num_workers: 4
+
+partition:
+  scheme: dirichlet          # D-004 · Hsu et al. arXiv:1909.06335
+  alpha: null                # O-004 · 0.1 severe | 0.5 moderate | 1.0 mild
+  min_samples_per_client: 10
+
+populations:                 # O-005 · must sum to 1.0
+  p1_benign: null
+  p2_noisy: null
+  p3_attacker: null
+
+attack:                      # D-007 · simple fixed pair, no coordination
+  enabled: true
+  source_class: null         # O-006 · Tolpegin et al. use CIFAR-10 dog(5) -> cat(3)
+  target_class: null         # O-006
+  flip_rate: null            # O-006 · fraction of the attacker's source samples flipped
+
+model:
+  arch: null                 # O-001 · resnet18 | simple_cnn
+  num_classes: null          # O-001 · 10 for mnist/cifar10, 100 for cifar100
+
+train:                       # O-002
+  optimizer: null            # sgd | adam
+  lr: null
+  momentum: null
+  weight_decay: null
+  batch_size: null
+  local_epochs: null
+
+federation:                  # O-003
+  num_clients: null
+  clients_per_round: null
+  num_rounds: null
+
+root_set:                    # D-006 approved · FLTrust arXiv:2012.13995
+  enabled: true
+  size: null                 # O-007 · 100 | 200 | 500
+  class_balanced: true
+
+signals:                           # Tier 2 profiling signals
+  probe: true                      # per-class probe accuracy on the clean root set
+  probe_every: 1
+  separation_report: true           # diagnostic only - reads ground truth, never decides
+
+aggregation:
+  method: fedavg             # fedavg | median | trimmed_mean | krum | multikrum
+                             # | foolsgold | lfighter | fltrust | fldetector | feddiff
+  warmup_rounds: 5           # D-025 · analogous to FedCorr's warm-up stage
+  p2_weight: null            # required only when method: feddiff. 0.0 = binary collapse ablation
+
+dump:                        # P-002 · never persist full updates
+  output_layer: true
+  scalar_summaries: true
+  full_update: false
+
+simulation:                        # D-023 · Ray resources per client actor
+  num_cpus_per_client: 1.0
+  num_gpus_per_client: 0.2      # 0.2 -> 5 clients per GPU, 10 concurrent on 2x 3090
+
+logging:                           # D-026 · CSV is truth, wandb is a view
+  backend: both                   # csv | wandb | both
+  results_dir: results
+  wandb_entity: suchismitamaharana2000-soongsil-university
+  wandb_project: feddiff
+  wandb_mode: online               # -> offline if the server has no outbound internet
+  wandb_table_every: 10            # per-client probe table every N rounds; 0 disables
+  log_every: 1

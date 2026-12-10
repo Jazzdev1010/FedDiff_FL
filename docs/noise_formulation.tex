@@ -1,0 +1,541 @@
+% =====================================================================
+%  FedDiff -- Noise Formulation
+%  Differentiating natural label noise from adversarial label-flipping
+%
+%  Compiles as-is on Overleaf (pdfLaTeX). No external files needed.
+%  Every display equation is numbered so it can be cited as (1), (2), ...
+% =====================================================================
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{bm}
+\usepackage{bbm}           % \mathbbm{1}: amssymb's \mathbb has no digit glyphs
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=black]{hyperref}
+
+% ---- shorthand macros: change a symbol once, everywhere updates -----
+\newcommand{\Dclean}{\mathcal{D}}                  % clean dataset
+\newcommand{\Dnoisy}{\tilde{\mathcal{D}}}          % observed dataset
+\newcommand{\ytrue}{y^{*}}                         % true latent label
+\newcommand{\yobs}{\tilde{y}}                      % received label
+\newcommand{\Tnat}{T^{\mathrm{nat}}}
+\newcommand{\Tadv}{T^{\mathrm{adv}}}
+\newcommand{\Tobs}{T^{\mathrm{obs}}}
+\newcommand{\pinat}{\pi^{\mathrm{nat}}}
+\newcommand{\piadv}{\pi^{\mathrm{adv}}}
+\newcommand{\Sym}{\operatorname{Sym}}
+\newcommand{\Conc}{\operatorname{Conc}}
+\newcommand{\TCS}{\operatorname{TCS}}
+\newcommand{\NoiseDec}{\operatorname{NoiseDec}}
+\newcommand{\ind}{\mathbbm{1}}                     % indicator function
+\newcommand{\Cat}{\operatorname{Cat}}
+\newcommand{\vect}{\operatorname{vec}}
+\newcommand{\cossim}{\operatorname{cos\text{-}sim}} % \text keeps the hyphen a hyphen
+
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+\title{\textbf{Noise Formulation}\\[4pt]
+\large Differentiating Natural Label Noise from Label-Flipping Attack Noise}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-2.2em}
+
+% =====================================================================
+\section{The Ground Setting: What Is a Label and When Does It Break?}
+
+Start from the most basic supervised learning setup. You have a dataset of $n$ samples,
+
+\begin{equation}
+\Dclean = \bigl\{(x_i,\, \ytrue_i)\bigr\}_{i=1}^{n},
+\qquad
+x_i \in \mathbb{R}^{d},
+\qquad
+\ytrue_i \in \mathcal{Y} = \{1, 2, \ldots, C\}.
+\end{equation}
+
+Here $\ytrue_i$ is the \emph{true latent label} --- what the correct class really is.
+In practice, what you observe is not $\ytrue_i$ but a \emph{received label} $\yobs_i$,
+which may or may not equal it. The dataset you actually train on is therefore
+
+\begin{equation}
+\Dnoisy = \bigl\{(x_i,\, \yobs_i)\bigr\}_{i=1}^{n}.
+\end{equation}
+
+The label noise indicator for sample $i$ is
+
+\begin{equation}
+\eta_i = \ind\bigl[\yobs_i \neq \ytrue_i\bigr],
+\end{equation}
+
+and the overall noise rate is
+
+\begin{equation}
+\rho = \frac{1}{n} \sum_{i=1}^{n} \eta_i .
+\end{equation}
+
+This is the shared starting point across all noise types. The crucial question this research
+asks is \emph{why} $\yobs_i \neq \ytrue_i$, and whether the reason matters. It matters
+enormously, and the reason is encoded in the \emph{structure} of how $\yobs_i$ was generated
+from $\ytrue_i$.
+
+% =====================================================================
+\section{The Label Transition Matrix: The Universal Language of Noise}
+
+The single most important mathematical object for understanding label noise is the
+\emph{label transition matrix} $T \in [0,1]^{C \times C}$, whose entries are
+
+\begin{equation}
+T_{jk} = P\bigl(\yobs = k \,\big|\, \ytrue = j\bigr).
+\end{equation}
+
+This says: given that the true class is $j$, what is the probability that the received label
+is $k$? Each row sums to one,
+
+\begin{equation}
+\sum_{k=1}^{C} T_{jk} = 1
+\qquad \text{for all } j .
+\end{equation}
+
+The diagonal entries $T_{jj}$ represent the probability of a correct label, and the
+off-diagonal entries $T_{jk}$ with $j \neq k$ represent label flip probabilities.
+
+\paragraph{Why this is the right language.}
+The transition matrix is the \emph{fingerprint} of the noise generation process. It captures
+everything about which classes are confused with which, and at what rate. Both natural noise
+and adversarial noise can be fully described by $T$, but they produce qualitatively different
+matrices --- which is the core of this research. In the clean case
+
+\begin{equation}
+T = I,
+\end{equation}
+
+the identity matrix, meaning every label is received correctly. The received label
+distribution relates to the true label distribution through $T$ by
+
+\begin{equation}
+P(\yobs = k) = \sum_{j=1}^{C} P(\ytrue = j) \cdot T_{jk} .
+\label{eq:forward}
+\end{equation}
+
+Equation~\eqref{eq:forward} is the standard \emph{forward model} of label noise
+(Patrini et al., 2017 --- reference [1]), and it is the mathematical foundation that methods such as
+Confident Learning use to estimate noise rates.
+
+% =====================================================================
+\section{Natural Label Noise: Structure of the Unintentional Flip}
+
+Natural label noise arises from human annotator error, ambiguity in the data, sensor noise,
+or crowdsourcing disagreements. It is \emph{unintentional}, and this intent-free origin gives
+it a specific mathematical character.
+
+\subsection{Class-conditional symmetric noise}
+
+The most studied form is defined as
+
+\begin{equation}
+\Tnat_{jk} =
+\begin{cases}
+1 - \rho, & \text{if } k = j, \\[6pt]
+\dfrac{\rho}{C - 1}, & \text{if } k \neq j .
+\end{cases}
+\end{equation}
+
+Each wrong class therefore receives equal flip probability $\rho/(C-1)$. Written as a single
+matrix expression,
+
+\begin{equation}
+\Tnat = (1-\rho)\, I + \frac{\rho}{C-1}\bigl(\bm{1}\bm{1}^{\top} - I\bigr),
+\end{equation}
+
+where $\bm{1}$ is the all-ones vector and $I$ is the identity matrix.
+
+\subsection{Instance-dependent noise}
+
+A more realistic generalisation lets the flip probability depend on both the true label and
+the features of the sample, since the closer a sample lies to a class boundary the more
+likely it is to be mislabelled:
+
+\begin{equation}
+P\bigl(\yobs_i = k \,\big|\, \ytrue_i = j,\, x_i\bigr) = T_{jk}(x_i).
+\end{equation}
+
+Here the transition matrix is sample-specific. Ambiguous samples --- those near decision
+boundaries --- have higher off-diagonal values, while clear-cut samples satisfy
+$T(x_i) \approx I$.
+
+\subsection{Key properties of natural noise}
+
+\begin{enumerate}[leftmargin=*,itemsep=4pt]
+  \item \textbf{Near-symmetry.} $\Tnat_{jk} \approx \Tnat_{kj}$. Errors between classes tend
+        to be roughly mutual: if cats are confused with dogs, dogs are similarly confused
+        with cats.
+  \item \textbf{Sparseness of large off-diagonal entries.} Most $\Tnat_{jk}$ are small. Only
+        semantically similar class pairs show notably higher confusion.
+  \item \textbf{No dominant target class.} No single target class $k$ receives a
+        disproportionate share of flips from all other classes.
+  \item \textbf{Temporal inconsistency.} In federated learning, a human annotator's errors
+        are random from round to round, so $\Tnat$ computed from client $m$ at round $r$ and
+        at round $r+1$ will not be strongly correlated.
+\end{enumerate}
+
+\subsection{The symmetry measure}
+
+Formally, the measure of symmetry is
+
+\begin{equation}
+\Sym(T) = \frac{1}{C(C-1)} \sum_{j \neq k} \bigl| T_{jk} - T_{kj} \bigr| .
+\label{eq:sym}
+\end{equation}
+
+For natural noise $\Sym(\Tnat) \approx 0$. For adversarial noise this value grows
+substantially, because attacks are \emph{directional}.
+
+% =====================================================================
+\section{Adversarial Label-Flipping Noise: Structure of the Intentional Flip}
+
+Label-flipping attack noise is \emph{intentional}. The attacker's objective is to choose
+which samples to flip, and where to flip them, so as to maximise model damage or enforce a
+specific misclassification. This objective introduces structure into $T$ that natural noise
+cannot produce.
+
+The attacker controls a poisoned training set $\Dnoisy^{\mathrm{adv}}$ and selects a
+\emph{targeted flip}: a source class $s$ and a target class $t$, then flips as many samples
+from class $s$ to class $t$ as possible. This produces the targeted transition matrix
+
+\begin{equation}
+\Tadv_{jk} =
+\begin{cases}
+1 - \rho, & \text{if } k = j \text{ and } j \neq s, \\[3pt]
+\rho, & \text{if } j = s \text{ and } k = t, \\[3pt]
+0, & \text{otherwise (for the attacked class).}
+\end{cases}
+\label{eq:tadv}
+\end{equation}
+
+This is the \emph{asymmetric, concentrated} pattern: one off-diagonal entry $\Tadv_{st}$ is
+very large, while all others remain near zero.
+
+\subsection{The objective that produces this structure}
+
+Following BadLabel's framing, the attacker solves
+
+\begin{equation}
+\max_{\substack{Y' \,:\, \frac{1}{n}\sum_{i} \ind[y'_i = \ytrue_i] \,=\, 1-\rho}}
+\;\;
+\mathbb{E}_{f \in \mathcal{F}}
+\;\;
+\frac{1}{n} \sum_{i=1}^{n} \ell\bigl(y'_i,\, f(x_i)\bigr).
+\label{eq:attackobj}
+\end{equation}
+
+The attacker maximises the expected loss of the classifier over the hypothesis space, subject
+to flipping exactly a $\rho$ fraction of labels. The solution to
+Equation~\eqref{eq:attackobj} is \emph{not} a random selection of samples. It specifically
+targets those samples whose loss gradient with respect to the label is largest, which are the
+samples far from the decision boundary where the model is most confident.
+
+\subsection{Key properties of adversarial noise}
+
+\begin{enumerate}[leftmargin=*,itemsep=4pt]
+  \item \textbf{Asymmetry.} $\Tadv_{st} \gg \Tadv_{ts}$. The attacker flips from source to
+        target, not the reverse.
+  \item \textbf{Concentration.} One or a few off-diagonal entries dominate. The matrix is
+        sparse off the diagonal, but with \emph{one large} entry rather than many small ones.
+  \item \textbf{A dominant target class.} A single target class $t$ receives far more flips
+        than any other class.
+  \item \textbf{Temporal stability.} The attacker's strategy is consistent. In federated
+        learning the poisoned client applies the same flipping strategy round after round, so
+        $\Tadv$ computed at round $r$ is highly correlated with round $r+1$.
+\end{enumerate}
+
+\begin{remark}
+All four properties are the exact inversion of their natural-noise counterparts, yet
+\emph{both} noise types place mass off the diagonal. The noise rate $\rho$ alone can
+therefore never separate them; only the structure of $T$ can.
+\end{remark}
+
+% =====================================================================
+\section{The Unified Generative Model: One Framework for Both}
+
+To handle both noise types in a single framework, model the received label $\yobs_i$ as
+arising from a mixture generation process with a hidden origin variable
+$o_i \in \{\mathrm{nat},\, \mathrm{adv}\}$:
+
+\begin{equation}
+\yobs_i \sim
+\begin{cases}
+\Cat\bigl(\Tnat_{\ytrue_i,\,\cdot}\bigr),
+  & \text{if } o_i = \mathrm{nat}, \text{ with probability } \pinat, \\[6pt]
+\Cat\bigl(\Tadv_{\ytrue_i,\,\cdot}\bigr),
+  & \text{if } o_i = \mathrm{adv}, \text{ with probability } \piadv,
+\end{cases}
+\label{eq:mixture}
+\end{equation}
+
+where $\Cat(\cdot)$ denotes a categorical draw from the corresponding row of the transition
+matrix, the mixture weights satisfy
+
+\begin{equation}
+\pinat + \piadv \leq 1,
+\end{equation}
+
+the remaining mass $1 - \pinat - \piadv$ is the \emph{clean fraction}, and $o_i$ is the
+unobserved variable this research wants to infer. The marginal observed noise distribution is
+the convex combination
+
+\begin{equation}
+\Tobs_{jk} = \pinat\, \Tnat_{jk} + \piadv\, \Tadv_{jk} .
+\label{eq:tobs}
+\end{equation}
+
+\paragraph{Why this formulation matters.}
+Existing methods treat $\Tobs$ as if it came from a \emph{single} source --- either
+all-natural, as in centralised learning-with-noisy-labels methods such as DivideMix, or
+all-adversarial, as in federated defenses such as LFighter. This research models $\Tobs$ as a
+\emph{mixture} and aims to decompose it: estimate $\pinat$, $\piadv$, $\Tnat$ and $\Tadv$
+separately, then classify each client's noise as predominantly one or the other.
+
+\subsection{The decision criterion}
+
+Two summary statistics of the observed matrix are required. The first is the symmetry measure
+of Equation~\eqref{eq:sym}; the second is the concentration of the dominant off-diagonal
+entry,
+
+\begin{equation}
+\Conc(T) = \max_{j \neq k} T_{jk} .
+\label{eq:conc}
+\end{equation}
+
+The decision the system computes is then
+
+\begin{equation}
+\hat{o} = \NoiseDec\bigl(\Tobs\bigr) =
+\begin{cases}
+\text{natural},
+  & \text{if } \Sym(\Tobs) < \tau_s \text{ and } \Conc(\Tobs) < \tau_c, \\[3pt]
+\text{adversarial},
+  & \text{if } \Sym(\Tobs) \geq \tau_s \text{ or } \Conc(\Tobs) \geq \tau_c, \\[3pt]
+\text{ambiguous},
+  & \text{otherwise,}
+\end{cases}
+\label{eq:noisedec}
+\end{equation}
+
+where $\tau_s$ and $\tau_c$ are calibrated thresholds.
+
+\begin{remark}[To be resolved before publication]
+The first two branches of Equation~\eqref{eq:noisedec} are exact logical complements: the
+natural case requires $\Sym < \tau_s$ \emph{and} $\Conc < \tau_c$, while the adversarial case
+requires $\Sym \geq \tau_s$ \emph{or} $\Conc \geq \tau_c$. Together they cover every case, so
+the \emph{ambiguous} branch is unreachable and the rule is effectively binary. Since the
+three-way decision is the contribution, the middle band needs its own explicit condition,
+for instance with two-sided thresholds:
+\begin{equation}
+\hat{o} =
+\begin{cases}
+\text{natural},
+  & \text{if } \Sym < \tau_s^{\mathrm{lo}} \text{ and } \Conc < \tau_c^{\mathrm{lo}}, \\[3pt]
+\text{adversarial},
+  & \text{if } \Sym \geq \tau_s^{\mathrm{hi}} \text{ or } \Conc \geq \tau_c^{\mathrm{hi}}, \\[3pt]
+\text{ambiguous},
+  & \text{otherwise.}
+\end{cases}
+\end{equation}
+\end{remark}
+
+% =====================================================================
+\section{Temporal Transition Consistency: The FL-Specific Signal}
+
+In the federated setting the analysis above is performed per client, per round. Let
+$T_m^{(r)}$ denote the empirically estimated label transition matrix of client $m$ at
+training round $r$. This can be estimated from the client's local gradient pattern, or from
+the model's predicted label distribution on that client's data.
+
+For natural noise, $T_m^{(r)}$ is driven by random annotator error and varies across rounds,
+giving low temporal consistency:
+
+\begin{equation}
+\mathbb{E}\Bigl[\cossim\bigl(T_m^{(r)},\, T_m^{(r+1)}\bigr)\Bigr]_{\mathrm{natural}}
+\approx 0 .
+\end{equation}
+
+For adversarial label flipping, the attacker applies the same strategy every round in order
+to maintain the attack's effect, so the matrix is stable and consistency is high:
+
+\begin{equation}
+\mathbb{E}\Bigl[\cossim\bigl(T_m^{(r)},\, T_m^{(r+1)}\bigr)\Bigr]_{\mathrm{adversarial}}
+\approx 1 .
+\end{equation}
+
+Formally, define the temporal consistency score for client $m$ over $R$ rounds as
+
+\begin{equation}
+\TCS(m) = \frac{1}{R-1} \sum_{r=1}^{R-1}
+\frac{\bigl\langle \vect\bigl(T_m^{(r)}\bigr),\, \vect\bigl(T_m^{(r+1)}\bigr) \bigr\rangle}
+     {\bigl\| \vect\bigl(T_m^{(r)}\bigr) \bigr\| \cdot \bigl\| \vect\bigl(T_m^{(r+1)}\bigr) \bigr\|},
+\label{eq:tcs}
+\end{equation}
+
+where $\vect(\cdot)$ flattens a matrix into a vector. A high score, near one, indicates
+adversarial flipping; a low score, near zero, indicates natural random noise.
+
+This is the FL-specific discriminator this research uniquely contributes, since neither
+DivideMix, which is centralised, nor BadLabel, which is single-round, uses temporal
+cross-round information about transition stability.
+
+% =====================================================================
+\section{Symbol Table}
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Symbol} & \textbf{Type} & \textbf{Meaning} \\
+\midrule
+$n$ & integer & Number of samples, per client in the federated setting \\
+$d$ & integer & Input feature dimension \\
+$C$ & integer & Number of classes; $10$ for CIFAR-10, $100$ for CIFAR-100 \\
+$x_i$ & $\mathbb{R}^d$ & Input features of sample $i$ \\
+$\ytrue_i$ & $\{1,\ldots,C\}$ & True latent label; never observed by the server \\
+$\yobs_i$ & $\{1,\ldots,C\}$ & Received label; what the client actually trains on \\
+$\eta_i$ & $\{0,1\}$ & Noise indicator for sample $i$ \\
+$\rho$ & $[0,1]$ & Noise rate; fraction of labels that are wrong \\
+$T$ & $[0,1]^{C \times C}$ & Label transition matrix; rows sum to one \\
+$T_{jj}$ & $[0,1]$ & Probability of a correct label for true class $j$ \\
+$T_{jk},\ j \neq k$ & $[0,1]$ & Flip probability from true class $j$ to received class $k$ \\
+$I$, $\bm{1}$ & matrix, vector & Identity matrix (the clean case) and all-ones vector \\
+$T(x_i)$ & $[0,1]^{C \times C}$ & Sample-specific matrix, for instance-dependent noise \\
+$s$ & $\{1,\ldots,C\}$ & Source class; what the attacker flips from \\
+$t$ & $\{1,\ldots,C\}$ & Target class; what the attacker flips to \\
+$r$, $R$ & integer & Round index and total number of rounds \\
+$m$ & integer & Client index \\
+$\ell$, $f$, $\mathcal{F}$ & loss, model, set & Per-sample loss, classifier, hypothesis space \\
+$o_i$ & $\{\mathrm{nat},\mathrm{adv}\}$ & Hidden origin variable; the quantity to be inferred \\
+$\pinat$, $\piadv$ & $[0,1]$ & Mixture weights; the remainder is the clean fraction \\
+$\Tobs$ & $[0,1]^{C \times C}$ & Observed, mixed transition matrix \\
+$\Sym(T)$ & $[0,1]$ & Directional asymmetry, Equation~\eqref{eq:sym} \\
+$\Conc(T)$ & $[0,1]$ & Concentration of the dominant off-diagonal entry \\
+$\TCS(m)$ & $[-1,1]$ & Temporal consistency score, Equation~\eqref{eq:tcs} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{remark}[Notation]
+The original formulation used $t$ for both the target class and the round index, which makes
+$T_m^{(t)}$ ambiguous. This document keeps $t$ for the target class, as it appears first, and
+uses $r$ for the round index. Adopt one convention consistently before writing up.
+\end{remark}
+
+% =====================================================================
+\section{Hyperparameters}
+
+\subsection{Thresholds requiring calibration}
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}llp{5.4cm}p{4.1cm}@{}}
+\toprule
+\textbf{Name} & \textbf{Range} & \textbf{Role} & \textbf{Status} \\
+\midrule
+$\tau_s$ & $[0,1]$
+  & Symmetry threshold. Above it, noise is judged directional and therefore adversarial.
+  & Not set; $\Sym$ not yet implemented \\
+$\tau_c$ & $[0,1]$
+  & Concentration threshold. Above it, the damage is judged targeted.
+  & Not set; measure implemented, threshold uncalibrated \\
+$\tau_{\TCS}$ & $[-1,1]$
+  & Implied by Equation~\eqref{eq:tcs} but not stated explicitly. Above it, the pattern is
+    judged stable and therefore adversarial.
+  & Not set; $\TCS$ not yet implemented \\
+Window on $R$ & integer
+  & Number of rounds over which $\TCS$ averages. Equation~\eqref{eq:tcs} uses all $R$; a
+    sliding window is the practical variant.
+  & Open; short reacts faster, long is less noisy \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Experimental settings fixed by design decision}
+
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Parameter} & \textbf{Value} & \textbf{Configuration field} \\
+\midrule
+$C$ & $10$ (CIFAR-10) / $100$ (CIFAR-100) & \texttt{model.num\_classes} \\
+$s \to t$ & $5$ (dog) $\to$ $3$ (cat) & \texttt{attack.source\_class}, \texttt{attack.target\_class} \\
+$\rho$, attackers & $1.0$ of source-class samples & \texttt{attack.flip\_rate} \\
+$\rho$, natural noise & $\approx 0.1723$ (CIFAR-10N \texttt{random1}) & \texttt{data.cifar\_n\_variant} \\
+$\piadv$, client level & $0.20$ & \texttt{populations.p3\_attacker} \\
+$\pinat$, client level & $0.40$ & \texttt{populations.p2\_noisy} \\
+Clean fraction & $0.40$ & \texttt{populations.p1\_benign} \\
+Clients $M$ & $100$, full participation & \texttt{federation.num\_clients} \\
+Rounds $R$ & $100$ & \texttt{federation.num\_rounds} \\
+Warm-up & $5$ rounds before profiling & \texttt{aggregation.warmup\_rounds} \\
+Non-IID skew & Dirichlet $\alpha = 0.5$ & \texttt{partition.alpha} \\
+Root set & $100$ samples, class-balanced & \texttt{root\_set.size} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{remark}
+The mixture weights $\pinat$ and $\piadv$ are realised at the \emph{client} level here --- a
+client is entirely natural-noisy or entirely adversarial --- rather than at the sample level,
+which Equation~\eqref{eq:mixture} permits. This is a deliberate simplification, and it
+matches how federated defenses are evaluated in the literature.
+\end{remark}
+
+% =====================================================================
+\section{Estimability of \texorpdfstring{$T$}{T} in a Federated Setting}
+
+Equation~(5) conditions on $\ytrue$, which the federated server never observes: it sees no
+client data at all. The transition matrix is therefore not directly estimable at the point
+where the decision must be made. Section~6 acknowledges this by proposing estimation from
+gradient patterns or predicted label distributions, and both of those are proxies rather than
+$T$ itself.
+
+The route taken in the implementation instead measures the \emph{effect} of $T$ on data for
+which $\ytrue$ \emph{is} known: a small clean root set held by the server. Applying each
+client's update to the global model and evaluating per class on that set yields $\Conc$ and
+the dominant target class directly, and $\Sym$ can be read from the resulting per-client
+confusion matrix. These are the same quantities, obtained by a route the server can actually
+take.
+
+% =====================================================================
+\section*{References}
+
+\begin{enumerate}[leftmargin=*,itemsep=3pt,label={[\arabic*]}]
+  \item G.~Patrini, A.~Rozza, A.~K.~Menon, R.~Nock, and L.~Qu.
+        \emph{Making Deep Neural Networks Robust to Label Noise: A Loss Correction Approach.}
+        CVPR, 2017.
+  \item C.~Northcutt, L.~Jiang, and I.~Chuang.
+        \emph{Confident Learning: Estimating Uncertainty in Dataset Labels.}
+        JAIR, 70:1373--1411, 2021.
+  \item J.~Li, R.~Socher, and S.~C.~H.~Hoi.
+        \emph{DivideMix: Learning with Noisy Labels as Semi-supervised Learning.}
+        ICLR, 2020.
+  \item J.~Wei, Z.~Zhu, H.~Cheng, T.~Liu, G.~Niu, and Y.~Liu.
+        \emph{Learning with Noisy Labels Revisited: A Study Using Real-World Human
+        Annotations.} ICLR, 2022. arXiv:2110.12088.
+  \item N.~M.~Jebreel, J.~Domingo-Ferrer, D.~S\'anchez, and A.~Blanco-Justicia.
+        \emph{LFighter: Defending against the Label-flipping Attack in Federated Learning.}
+        Neural Networks, 170:111--126, 2024. arXiv:2207.01982.
+  \item V.~Tolpegin, S.~Truex, M.~E.~Gursoy, and L.~Liu.
+        \emph{Data Poisoning Attacks Against Federated Learning Systems.} ESORICS, 2020.
+  \item BadLabel --- attacker-objective framing for optimised label flipping.
+\end{enumerate}
+
+\end{document}
