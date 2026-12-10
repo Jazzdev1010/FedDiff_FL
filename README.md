@@ -6,6 +6,61 @@ Existing FL defenses are binary: a client is benign or malicious. That framing d
 clients whose data carries genuine human annotation error. FedDiff makes a **ternary** decision,
 benign / honest-but-noisy / adversarial, and keeps the honest-noisy clients in the aggregation.
 
+## Quick start
+
+From a clone to a number, on a machine with an NVIDIA GPU. Each step is expanded further down.
+
+**1. Clone and enter the repository.**
+
+```bash
+git clone <repository url> && cd FedDiff
+```
+
+**2. Install.** Python 3.10. torch comes from the CUDA index rather than PyPI, so it goes first
+and on its own; listing it in `requirements.txt` would fetch a CPU-only build.
+
+```bash
+python3.10 -m venv .venv && source .venv/bin/activate
+pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
+pip install -r requirements.txt
+```
+
+**3. Fetch the human labels.** The CIFAR images download themselves on first run. The CIFAR-N
+human annotations do not, and the run stops without them. Keep both filenames as they are.
+
+```bash
+mkdir -p data/cifar_n && cd data/cifar_n
+curl -LO https://github.com/UCSC-REAL/cifar-10-100n/raw/main/data/CIFAR-10_human.pt
+curl -LO https://github.com/UCSC-REAL/cifar-10-100n/raw/main/data/CIFAR-100_human.pt
+cd ../..
+```
+
+**4. Check the install, without training.** Builds the config, federation and model, then stops.
+
+```bash
+python -m feddiff --config configs/smoke.yaml --dry-run
+```
+
+**5. Run one method.** This is FedDiff on the main CIFAR-10 setting, about five hours on an
+RTX 3090. Swap the config for any other in `configs/` to run a baseline on the same federation.
+
+```bash
+python -m feddiff --config configs/cifar10n_feddiff.yaml \
+    --set partition.alpha=1.0 \
+    --set seed=0 \
+    --set federation.num_rounds=100 \
+    --set simulation.num_gpus_per_client=0.1 \
+    --tag r100_feddiff_s0
+```
+
+**6. Read the numbers out.** Who each method excluded, by true client profile:
+
+```bash
+python scripts/exclusion_table.py --from-round 20 results/*r100_*
+```
+
+The P2 column is the one this project exists to report.
+
 ## Client profiles
 
 | | Label source | Correct verdict |
@@ -35,14 +90,31 @@ under `aggregation`.
 
 ## Install
 
+Python 3.10. torch comes from the CUDA index, not PyPI, so it is installed first and on its
+own; pinning it in `requirements.txt` would fetch a CPU-only build.
+
+With pip:
+
+```bash
+python3.10 -m venv .venv && source .venv/bin/activate
+pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
+pip install -r requirements.txt
+```
+
+With conda:
+
 ```bash
 conda env create -f environment.yml
 conda activate feddiff
-python -c "import torch; print(torch.cuda.is_available(), torch.cuda.device_count())"
+pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
 ```
 
-torch and torchvision are installed separately by `scripts/setup_server.sh`, not by conda, so
-that a failed download is visible. See the comments in `environment.yml`.
+`scripts/setup_server.sh` does the conda route in one shot and checks CUDA afterwards. Either
+way, verify before running anything:
+
+```bash
+python -c "import torch; print(torch.cuda.is_available(), torch.cuda.device_count())"
+```
 
 ```bash
 pytest                                                    # test suite
@@ -133,31 +205,14 @@ Run directories are named by what they are: `r100_*` is CIFAR-10 at alpha 1.0,
 |---|---|
 | `feddiff/` | The package. `cli.py` is the entry point; `main.py` is a deprecated shim that forwards to it |
 | `configs/` | One YAML per method. `_template.yaml` documents every field |
-| `scripts/` | Analysis and plotting, listed below |
+| `scripts/` | Analysis and plotting. Each script's docstring states what it does and how to call it |
 | `results/` | One directory per run: manifest, per-round CSV, `signals/`, `client_registry.json` |
 | `docs/` | `WORKLOG.md` is the running record; the dated files are session notes |
-| `DECISIONS.md` | Every design choice with its reference, as ACCEPTED / PROPOSED / OPEN |
-| `WORKFLOW.md` | Laptop to server: git for code, scp for results, tmux for runs |
+| `tests/` | Run with `pytest` from the repository root |
+| `requirements.txt` | pip pins; `environment.yml` is the conda equivalent |
 
-`python -m feddiff` refuses to start if any OPEN decision in `DECISIONS.md` is unset, so no FL
-hyperparameter is ever silently defaulted.
-
-## Scripts
-
-| Command | What |
-|---|---|
-| `scripts/exclusion_table.py` | P3 / P2 / P1 exclusion per method, sorted by P3 minus P2 |
-| `scripts/showdown.py` | FedDiff against LFighter, seed by seed |
-| `scripts/make_figures.py` | The manuscript figures from a finished run |
-| `scripts/compare_runs.py` | Finished runs side by side, with what each actually contains |
-| `scripts/gap_rule.py` | Replay a run at different `g_min` without retraining |
-| `scripts/trailing_sweep.py` | Replay at different window sizes `K` |
-| `scripts/stealth.py` | Whether a stealthy attacker is separable by any computed signal |
-| `scripts/multipair_margin.py` | Whether reading more than two output rows recovers missed pairs |
-| `scripts/characterise.py` | Per-population signal distributions, the source of the profiler bands |
-| `scripts/setup_server.sh` | One-shot server bring-up: env, CUDA check, tests |
-
-Most of these replay finished runs and need no GPU.
+`python -m feddiff` refuses to start until every open configuration decision has a value, so no
+FL hyperparameter is ever silently defaulted.
 
 ## Tracking
 
